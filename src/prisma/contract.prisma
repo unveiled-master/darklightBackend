@@ -1,9 +1,22 @@
+// Prisma ORM 8 contract. The application uses one shared, admin-managed knowledge base.
+
 generator client {
   provider = "prisma-client"
 }
 
 datasource db {
   provider = "postgresql"
+}
+
+model User {
+  id            String         @id @default(uuid())
+  email         String         @unique
+  name          String?
+  role          String         @default("USER")
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  uploadedDocs  Document[]     @relation("DocumentUploader")
+  conversations Conversation[]
 }
 
 model Document {
@@ -15,9 +28,12 @@ model Document {
   status       String   @default("PROCESSING")
   checksum     String?  @unique
   errorMessage String?
+  uploadedById String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+  uploadedBy   User?    @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
   chunks       DocumentChunk[]
+  @@index([status])
 }
 
 model DocumentChunk {
@@ -34,10 +50,13 @@ model DocumentChunk {
 
 model Conversation {
   id        String   @id @default(uuid())
+  userId    String?
   title     String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   messages  Message[]
+  @@index([userId, updatedAt])
 }
 
 model Message {
