@@ -1,1 +1,0 @@
-node_modules/\ndist/\n.env\n.env.*\n!.env.example\ncoverage/\n*.log\nstorage/\n
