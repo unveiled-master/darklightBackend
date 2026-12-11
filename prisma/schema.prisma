@@ -1,1 +1,53 @@
-generator client {\n  provider = "prisma-client-js"\n}\n\ndatasource db {\n  provider = "postgresql"\n}\n\nmodel Document {\n  id           String   @id @default(uuid())\n  filename     String\n  originalName String\n  mimeType     String\n  fileSize     Int\n  status       String   @default("PROCESSING")\n  checksum     String?  @unique\n  errorMessage String?\n  createdAt    DateTime @default(now())\n  updatedAt    DateTime @updatedAt\n  chunks       DocumentChunk[]\n}\n\nmodel DocumentChunk {\n  id         String   @id @default(uuid())\n  documentId String\n  content    String\n  chunkIndex Int\n  pageNumber Int?\n  createdAt  DateTime @default(now())\n  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)\n  @@unique([documentId, chunkIndex])\n  @@index([documentId])\n}\n\nmodel Conversation {\n  id        String   @id @default(uuid())\n  title     String?\n  createdAt DateTime @default(now())\n  updatedAt DateTime @updatedAt\n  messages  Message[]\n}\n\nmodel Message {\n  id             String       @id @default(uuid())\n  conversationId String\n  role           String\n  content        String\n  sources        Json?\n  createdAt      DateTime     @default(now())\n  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)\n  @@index([conversationId, createdAt])\n}\n
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Document {
+  id           String   @id @default(uuid())
+  filename     String
+  originalName String
+  mimeType     String
+  fileSize     Int
+  status       String   @default("PROCESSING")
+  checksum     String?  @unique
+  errorMessage String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  chunks       DocumentChunk[]
+  @@index([status])
+}
+
+model DocumentChunk {
+  id         String   @id @default(uuid())
+  documentId String
+  content    String
+  chunkIndex Int
+  pageNumber Int?
+  createdAt  DateTime @default(now())
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  @@unique([documentId, chunkIndex])
+  @@index([documentId])
+}
+
+model Conversation {
+  id        String   @id @default(uuid())
+  title     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  messages  Message[]
+}
+
+model Message {
+  id             String       @id @default(uuid())
+  conversationId String
+  role           String
+  content        String
+  sources        Json?
+  createdAt      DateTime     @default(now())
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  @@index([conversationId, createdAt])
+}
