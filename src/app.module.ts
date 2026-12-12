@@ -1,4 +1,6 @@
 import { Controller, Get, Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { RagModule } from './rag/rag.module';
 
 @Controller('health')
 class HealthController {
@@ -14,5 +16,6 @@ class HealthController {
 
 @Module({
   controllers: [HealthController],
+  imports: [ConfigModule.forRoot({ isGlobal: true }), RagModule],
 })
 export class AppModule {}
