@@ -13,7 +13,11 @@ async function bootstrap() {
       forbidNonWhitelisted: true,
     }),
   );
-
+  const corsOrigins = (process.env.CORS_ORIGINS || 'http://localhost:3001')
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  app.enableCors({ origin: corsOrigins });
   const port = Number(process.env.PORT) || 3000;
   await app.listen(port, '0.0.0.0');
 }
