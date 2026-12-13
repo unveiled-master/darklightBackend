@@ -13,7 +13,7 @@ NestJS document intelligence API with a single shared knowledge base.
 - NestJS 11 / TypeScript
 - Prisma 7.10.1 for schema and migration tooling
 - PostgreSQL + pgvector, accessed with parameterized SQL
-- Local Transformers.js multilingual embeddings and Anthropic Claude answer generation
+- Local Transformers.js multilingual embeddings and OpenRouter chat completion
 
 ## Setup
 
@@ -21,7 +21,7 @@ Use Node.js 22+ and Docker with the pgvector image.
 
 ```bash
 npm install
-# Edit the existing .env file: set DATABASE_URL and ANTHROPIC_API_KEY
+# Edit the existing .env file: set DATABASE_URL and OPENROUTER_API_KEY
 docker compose up -d
 npm run db:setup
 npm run start:dev
@@ -29,9 +29,9 @@ npm run start:dev
 
 `.env` is the active configuration file for both the NestJS server and Prisma CLI. `.env.example` is reference documentation only; the application does not load configuration from it.
 
-`db:setup` creates the relational tables, enables pgvector, and adds the HNSW index. The multilingual MiniLM transformer runs locally in Node.js and emits normalized 384-dimensional vectors. Its model files download from Hugging Face on first use and are cached in `storage/transformers` (or `TRANSFORMERS_CACHE_DIR`) for later requests and server restarts. The loaded pipeline is also kept in memory and shared across requests. `ANTHROPIC_API_KEY` is used only to generate natural-language answers; PDF ingestion and vector retrieval do not need it.
+`db:setup` creates the relational tables, enables pgvector, and adds the HNSW index. The multilingual MiniLM transformer runs locally in Node.js and emits normalized 384-dimensional vectors. Its model files download from Hugging Face on first use and are cached in `storage/transformers` (or `TRANSFORMERS_CACHE_DIR`) for later requests and server restarts. The loaded pipeline is also kept in memory and shared across requests. `OPENROUTER_API_KEY` is used only to generate natural-language answers; PDF ingestion and vector retrieval do not need it.
 
-Chunks are split using the transformer's tokenizer so that they fit the model context. The defaults are 100 tokens per chunk with 20 tokens of overlap.
+Chunks are split using the transformer's tokenizer so that they fit the model context. Text is lowercased for embedding consistently across documents and queries, while stored passages keep their original casing. The defaults are 100 tokens per chunk with 20 tokens of overlap.
 
 Retrieval ignores matches below `RAG_MIN_SIMILARITY` (default `0.35`) so unrelated passages are less likely to be returned.
 
@@ -45,7 +45,7 @@ The RAG service continues to use `pg` directly for relational and vector queries
 2. The backend extracts text, splits it into tokenizer-sized overlapping chunks, runs the local transformer, and stores normalized embeddings in pgvector.
 3. A user submits a question.
 4. The backend embeds the question and searches all ready chunks in the shared knowledge base.
-5. The most relevant passages are sent as context to Anthropic Claude (requires `ANTHROPIC_API_KEY`).
+5. The most relevant passages are sent with the question to OpenRouter's chat completions endpoint (requires `OPENROUTER_API_KEY`).
 6. The answer includes source references with document and page metadata.
 
 ## API
