@@ -1,11 +1,17 @@
 import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
+import { join } from 'node:path';
+import { RequestMethod } from '@nestjs/common';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
-  app.setGlobalPrefix('api');
+  app.setGlobalPrefix('api', {
+    exclude: [{ path: 'admin', method: RequestMethod.ALL }, { path: 'admin/(.*)', method: RequestMethod.ALL }],
+  });
+  app.setBaseViewsDir(join(__dirname, 'admin', 'views'));
+  app.setViewEngine('hbs');
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
