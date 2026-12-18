@@ -5,21 +5,25 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { timingSafeEqual } from 'node:crypto';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
+import { isValidAdminSessionToken, readAdminSessionCookie } from './admin-session';
 
 @Injectable()
 export class AdminAccessGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
-    const request = context.switchToHttp().getRequest<Request>();
+    const http = context.switchToHttp();
+    const request = http.getRequest<Request>();
+    const response = http.getResponse<Response>();
     const path = (request.path || '/').replace(/\/+$/, '') || '/';
+
+    // The login form must remain public so an administrator can establish a session.
+    if (path === '/admin/login') return true;
 
     const isAdminPage = path === '/admin' || path.startsWith('/admin/');
     const isProtectedRagRoute =
       path === '/api/rag/documents' ||
       path.startsWith('/api/rag/documents/') ||
       path === '/api/rag/reindex';
-
     if (!isAdminPage && !isProtectedRagRoute) return true;
 
     const username = process.env.ADMIN_USERNAME;
@@ -46,35 +50,13 @@ export class AdminAccessGuard implements CanActivate {
       }
     }
 
-    const authorization = request.headers.authorization;
-    if (!authorization?.startsWith('Basic ')) {
-      throw this.unauthorized(request);
+    const token = readAdminSessionCookie(request.headers.cookie);
+    if (isValidAdminSessionToken(token)) return true;
+
+    if (isAdminPage && request.method === 'GET') {
+      response.redirect('/admin/login');
+      return false;
     }
-
-    const credentials = Buffer.from(authorization.slice(6), 'base64').toString('utf8');
-    const separator = credentials.indexOf(':');
-    if (separator < 1) throw this.unauthorized(request);
-
-    const suppliedUsername = credentials.slice(0, separator);
-    const suppliedPassword = credentials.slice(separator + 1);
-    if (
-      !this.safeEqual(suppliedUsername, username) ||
-      !this.safeEqual(suppliedPassword, password)
-    ) {
-      throw this.unauthorized(request);
-    }
-
-    return true;
-  }
-
-  private safeEqual(left: string, right: string): boolean {
-    const a = Buffer.from(left);
-    const b = Buffer.from(right);
-    return a.length === b.length && timingSafeEqual(a, b);
-  }
-
-  private unauthorized(request: Request): UnauthorizedException {
-    request.res?.setHeader('WWW-Authenticate', 'Basic realm="Darklight Admin", charset="UTF-8"');
-    return new UnauthorizedException('Admin credentials are required or invalid.');
+    throw new UnauthorizedException('A valid administrator session is required.');
   }
 }
