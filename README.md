@@ -1,16 +1,32 @@
 # Darklight Backend
 
-NestJS document intelligence API with a single shared knowledge base.
+NestJS document intelligence API with a shared development-board knowledge base and a private server-rendered administrator workspace.
 
-## Knowledge base
+## Private knowledge-base administration
 
-- The API exposes one shared document collection.
-- Authentication is not required for this project.
-- Uploads accept PDF files only. Scanned PDFs without an embedded text layer are not supported because OCR is not included.
+The backend includes a Handlebars-rendered administrator page at `/admin`. It allows the administrator to:
+
+- Upload PDF development-board documents into the existing RAG ingestion pipeline.
+- View document status, indexed chunk counts, file sizes and upload dates.
+- Remove documents from the knowledge base.
+- Reindex chunks whose embeddings are missing.
+
+The admin page and document-management API routes use HTTP Basic authentication. Configure both `ADMIN_USERNAME` and `ADMIN_PASSWORD` as environment variables before starting the service. Use a long, unique password and keep both values in your hosting provider's secret environment settings; never commit real credentials.
+
+The following existing RAG management routes are also protected by the same credentials so the upload restriction cannot be bypassed by calling the API directly:
+
+- `POST /api/rag/documents`
+- `GET /api/rag/documents`
+- `GET /api/rag/documents/:id`
+- `DELETE /api/rag/documents/:id`
+- `POST /api/rag/reindex`
+
+The question-answering endpoint `POST /api/rag/query` remains available to the application. The RAG service, chunking, embedding, retrieval and answer-generation implementation are not changed by the admin interface.
 
 ## Stack
 
 - NestJS 11 / TypeScript
+- Handlebars server-side templates
 - Prisma 7.10.1 for schema and migration tooling
 - PostgreSQL + pgvector, accessed with parameterized SQL
 - OpenRouter NVIDIA Nemotron 3.5 Embed 1B (free) for multilingual embeddings
@@ -22,7 +38,7 @@ Use Node.js 22+ and Docker with the pgvector image.
 
 ```bash
 npm install
-# Set DATABASE_URL and OPENROUTER_API_KEY in .env
+# Set DATABASE_URL, OPENROUTER_API_KEY, ADMIN_USERNAME and ADMIN_PASSWORD in .env
 docker compose up -d
 npm run db:setup
 npm run start:dev
@@ -62,7 +78,7 @@ npm run prisma:migrate:deploy
 Then regenerate the embeddings for existing documents:
 
 ```bash
-curl -X POST https://YOUR_API_HOST/api/rag/reindex
+curl -X POST https://YOUR_API_HOST/api/rag/reindex -u "$ADMIN_USERNAME:$ADMIN_PASSWORD"
 ```
 
 The reindex endpoint fills missing vectors in batches. If the free model reaches its request limit, wait for the limit to reset and call reindex again; already-generated vectors are retained.
@@ -71,8 +87,8 @@ The RAG service continues to use `pg` directly for relational and vector queries
 
 ## RAG flow
 
-1. A client uploads a PDF document.
-2. The backend extracts text and splits it into overlapping word-based chunks.
+1. An administrator uploads a PDF document through the private admin page or authenticated management endpoint.
+2. The existing backend extracts text and splits it into overlapping word-based chunks.
 3. Chunk batches are sent to OpenRouter for 2,048-dimensional embeddings and stored in pgvector.
 4. A user submits a question, which is embedded using the same model.
 5. PostgreSQL retrieves the most relevant passages.
@@ -81,11 +97,9 @@ The RAG service continues to use `pg` directly for relational and vector queries
 
 ## API
 
-- `POST /api/rag/documents` - multipart upload with a `file` field.
-- `GET /api/rag/documents` - list documents and chunk counts.
-- `GET /api/rag/documents/:id` - get document metadata.
-- `DELETE /api/rag/documents/:id` - remove a document and its chunks.
+- `POST /api/rag/documents` - protected multipart upload with a `file` field.
+- `GET /api/rag/documents` - protected document list.
+- `GET /api/rag/documents/:id` - protected document metadata.
+- `DELETE /api/rag/documents/:id` - protected document removal.
 - `POST /api/rag/query` - JSON body `{ "query": "...", "topK": 6 }`; returns a grounded answer and source passages.
-- `POST /api/rag/reindex` - generates OpenRouter embeddings for chunks whose vectors are missing after a model or schema change.
-
-All endpoints are unauthenticated, as required for this project.
+- `POST /api/rag/reindex` - protected embedding reindex operation.
