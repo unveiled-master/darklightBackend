@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
+import { timingSafeEqual } from 'node:crypto';
 import type { Response, Request } from 'express';
 import { RagService } from '../rag/rag.service';
 import {
