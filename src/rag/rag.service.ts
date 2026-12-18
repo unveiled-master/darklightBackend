@@ -397,7 +397,7 @@ export class RagService implements OnModuleDestroy {
     const chunks: Chunk[] = [];
 
     for (const page of pages) {
-      const words = page.text.trim().split(/\\s+/).filter(Boolean);
+      const words = page.text.trim().split(/\s+/).filter(Boolean);
       let start = 0;
       while (start < words.length) {
         const end = Math.min(start + chunkSize, words.length);
