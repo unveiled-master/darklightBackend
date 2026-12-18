@@ -41,6 +41,8 @@ export class RagService implements OnModuleDestroy {
     connectionString: process.env.DATABASE_URL,
     max: 10,
   });
+  private lastEmbeddingRequestAt = 0;
+  private embeddingRequestQueue: Promise<void> = Promise.resolve();
 
   async onModuleDestroy(): Promise<void> {
     await this.pool.end();
@@ -430,6 +432,7 @@ export class RagService implements OnModuleDestroy {
       // per chunk.
       for (let offset = 0; offset < input.length; offset += batchSize) {
         const batch = input.slice(offset, offset + batchSize).map((text) => text.toLowerCase());
+        await this.waitForEmbeddingRateLimit();
         const response = await fetch('https://openrouter.ai/api/v1/embeddings', {
           method: 'POST',
           headers: {
@@ -492,6 +495,35 @@ export class RagService implements OnModuleDestroy {
           ? 'The free embedding model is temporarily rate-limited. Please wait and try again.'
           : 'Document embeddings are temporarily unavailable. Check the OpenRouter API key, model availability, and embedding configuration.',
       );
+    }
+  }
+
+  private async waitForEmbeddingRateLimit(): Promise<void> {
+    // Free OpenRouter endpoints are limited to 20 requests per minute.
+    // Serialize request starts and leave a small safety margin below that cap.
+    let release!: () => void;
+    const previous = this.embeddingRequestQueue;
+    this.embeddingRequestQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      const minimumIntervalMs = this.getIntegerConfig(
+        'EMBEDDING_MIN_INTERVAL_MS',
+        3100,
+        0,
+        60000,
+      );
+      const waitMs = Math.max(
+        0,
+        this.lastEmbeddingRequestAt + minimumIntervalMs - Date.now(),
+      );
+      if (waitMs > 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
+      }
+      this.lastEmbeddingRequestAt = Date.now();
+    } finally {
+      release();
     }
   }
 
