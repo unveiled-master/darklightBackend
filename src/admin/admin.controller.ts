@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Get,
   Param,
@@ -11,8 +12,13 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
-import type { Response } from 'express';
+import type { Response, Request } from 'express';
 import { RagService } from '../rag/rag.service';
+import {
+  adminSessionCookie,
+  clearAdminSessionCookie,
+  createAdminSessionToken,
+} from './admin-session';
 
 const MAX_FILE_SIZE_BYTES = (() => {
   const value = Number(process.env.MAX_FILE_SIZE_MB || 25);
@@ -33,6 +39,43 @@ const notices: Record<string, { type: string; text: string }> = {
 @Controller('admin')
 export class AdminController {
   constructor(private readonly ragService: RagService) {}
+
+  @Get('login')
+  @Render('login')
+  loginPage(@Query('error') error?: string) {
+    return { error: error === 'invalid' ? 'Incorrect username or password.' : null };
+  }
+
+  @Post('login')
+  login(
+    @Body('username') username: string,
+    @Body('password') password: string,
+    @Res() response: Response,
+    @Req() request: Request,
+  ) {
+    const expectedUsername = process.env.ADMIN_USERNAME;
+    const expectedPassword = process.env.ADMIN_PASSWORD;
+    if (!expectedUsername || !expectedPassword) {
+      return response.status(503).send('Admin access is not configured on the server.');
+    }
+
+    const usernameMatches = this.safeEqual(username || '', expectedUsername);
+    const passwordMatches = this.safeEqual(password || '', expectedPassword);
+    if (!usernameMatches || !passwordMatches) {
+      return response.redirect('/admin/login?error=invalid');
+    }
+
+    const secure = request.secure || request.headers['x-forwarded-proto'] === 'https';
+    response.setHeader('Set-Cookie', adminSessionCookie(createAdminSessionToken(), secure));
+    return response.redirect('/admin');
+  }
+
+  @Post('logout')
+  logout(@Res() response: Response, @Req() request: Request) {
+    const secure = request.secure || request.headers['x-forwarded-proto'] === 'https';
+    response.setHeader('Set-Cookie', clearAdminSessionCookie(secure));
+    return response.redirect('/admin/login');
+  }
 
   @Get()
   @Render('dashboard')
@@ -111,6 +154,12 @@ export class AdminController {
     } catch {
       return response.redirect('/admin?notice=reindex-failed');
     }
+  }
+
+  private safeEqual(left: string, right: string): boolean {
+    const a = Buffer.from(left);
+    const b = Buffer.from(right);
+    return a.length === b.length && timingSafeEqual(a, b);
   }
 
   private formatBytes(bytes: number): string {
