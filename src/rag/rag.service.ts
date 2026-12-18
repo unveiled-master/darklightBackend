@@ -429,7 +429,7 @@ export class RagService implements OnModuleDestroy {
       // within the free endpoint's request limits instead of sending one call
       // per chunk.
       for (let offset = 0; offset < input.length; offset += batchSize) {
-        const batch = input.slice(offset, offset + batchSize);
+        const batch = input.slice(offset, offset + batchSize).map((text) => text.toLowerCase());
         const response = await fetch('https://openrouter.ai/api/v1/embeddings', {
           method: 'POST',
           headers: {
