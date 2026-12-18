@@ -13,7 +13,8 @@ NestJS document intelligence API with a single shared knowledge base.
 - NestJS 11 / TypeScript
 - Prisma 7.10.1 for schema and migration tooling
 - PostgreSQL + pgvector, accessed with parameterized SQL
-- Local Transformers.js multilingual embeddings and OpenRouter chat completion
+- OpenRouter-hosted NVIDIA Nemotron 3.5 Embed 1B (free) for multilingual embeddings
+- OpenRouter free-model router for answer generation
 
 ## Setup
 
@@ -42,7 +43,7 @@ The RAG service continues to use `pg` directly for relational and vector queries
 ## RAG flow
 
 1. A client uploads a PDF document.
-2. The backend extracts text, splits it into tokenizer-sized overlapping chunks, runs the local transformer, and stores normalized embeddings in pgvector.
+2. The backend extracts text, splits it into tokenizer-sized overlapping chunks, sends chunk batches to OpenRouter for embeddings, and stores 2048-dimensional vectors in pgvector.
 3. A user submits a question.
 4. The backend embeds the question and searches all ready chunks in the shared knowledge base.
 5. The most relevant passages are sent with the question to OpenRouter's chat completions endpoint (requires `OPENROUTER_API_KEY`).
@@ -55,6 +56,6 @@ The RAG service continues to use `pg` directly for relational and vector queries
 - `GET /api/rag/documents/:id` - get document metadata.
 - `DELETE /api/rag/documents/:id` - remove a document and its chunks.
 - `POST /api/rag/query` - JSON body `{ "query": "...", "topK": 6 }`; returns a grounded answer and source passages.
-- `POST /api/rag/reindex` - regenerates local embeddings for chunks whose vectors are missing after a model or schema change.
+- `POST /api/rag/reindex` - regenerates OpenRouter embeddings for chunks whose vectors are missing after a model or schema change.
 
 All endpoints are unauthenticated, as required for this project.
