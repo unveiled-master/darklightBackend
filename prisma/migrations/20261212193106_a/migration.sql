@@ -1,3 +1,6 @@
+-- Enable pgvector before creating columns that use the vector type.
+CREATE EXTENSION IF NOT EXISTS vector;
+
 -- CreateTable
 CREATE TABLE "Document" (
     "id" TEXT NOT NULL,
