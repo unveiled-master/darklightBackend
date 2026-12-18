@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  Param,
   Post,
   Query,
   Render,
@@ -93,9 +94,13 @@ export class AdminController {
   }
 
   @Post('documents/:id/delete')
-  async deleteDocument(@Res() response: Response, @Query('id') _unused?: string) {
-    // The document ID is supplied by the route parameter below via the dedicated handler.
-    return response.redirect('/admin?notice=delete-failed');
+  async deleteDocument(@Param('id') id: string, @Res() response: Response) {
+    try {
+      await this.ragService.remove(id);
+      return response.redirect('/admin?notice=deleted');
+    } catch {
+      return response.redirect('/admin?notice=delete-failed');
+    }
   }
 
   @Post('reindex')
