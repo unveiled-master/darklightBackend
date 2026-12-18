@@ -18,7 +18,14 @@ async function bootstrap() {
     .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean);
   app.enableCors({ origin: corsOrigins });
-  const port = Number(process.env.PORT) || 3000;
+
+  // Render supplies PORT at runtime; 10000 is its default for web services.
+  const port = Number.parseInt(process.env.PORT || '10000', 10);
   await app.listen(port, '0.0.0.0');
+  console.log(`HTTP server listening on 0.0.0.0:${port}`);
 }
-void bootstrap();
+
+void bootstrap().catch((error: unknown) => {
+  console.error('Failed to start NestJS server:', error);
+  process.exit(1);
+});
