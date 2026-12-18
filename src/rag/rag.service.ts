@@ -292,7 +292,7 @@ export class RagService implements OnModuleDestroy {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: process.env.OPENROUTER_MODEL || 'openai/gpt-4o',
+          model: process.env.OPENROUTER_MODEL || 'openrouter/free',
           max_tokens: this.getIntegerConfig('OPENROUTER_MAX_TOKENS', 2048, 1, 8192),
           temperature: 0.2,
           messages: [
