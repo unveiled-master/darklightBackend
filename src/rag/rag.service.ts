@@ -7,7 +7,6 @@ import {
   OnModuleDestroy,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { env as transformersEnv, pipeline, type FeatureExtractionPipeline } from '@huggingface/transformers';
 import { PDFParse } from 'pdf-parse';
 import { Pool, PoolClient, QueryResultRow } from 'pg';
 import { createHash, randomUUID } from 'node:crypto';
@@ -42,8 +41,8 @@ export class RagService implements OnModuleDestroy {
     connectionString: process.env.DATABASE_URL,
     max: 10,
   });
-  private embeddingPipeline?: FeatureExtractionPipeline;
-  private embeddingPipelinePromise?: Promise<FeatureExtractionPipeline>;
+  private lastEmbeddingRequestAt = 0;
+  private embeddingRequestQueue: Promise<void> = Promise.resolve();
 
   async onModuleDestroy(): Promise<void> {
     await this.pool.end();
@@ -79,8 +78,7 @@ export class RagService implements OnModuleDestroy {
     }
 
     const pages = await this.extractPages(file.buffer);
-    const embeddingPipeline = await this.getEmbeddingPipeline();
-    const chunks = this.chunkPages(pages, embeddingPipeline);
+    const chunks = this.chunkPages(pages);
     if (chunks.length === 0) {
       throw new BadRequestException(
         'No extractable text was found in this PDF. Scanned PDFs require OCR and are not supported.',
@@ -296,7 +294,7 @@ export class RagService implements OnModuleDestroy {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: process.env.OPENROUTER_MODEL || 'openai/gpt-4o',
+          model: process.env.OPENROUTER_MODEL || 'openrouter/free',
           max_tokens: this.getIntegerConfig('OPENROUTER_MAX_TOKENS', 2048, 1, 8192),
           temperature: 0.2,
           messages: [
@@ -319,7 +317,6 @@ export class RagService implements OnModuleDestroy {
       const payload = (await response.json()) as {
         choices?: Array<{ message?: { content?: string | null } }>;
       };
-      console.log(payload);
       const generatedAnswer = payload.choices?.[0]?.message?.content?.trim();
       if (!generatedAnswer) {
         this.logger.warn(
@@ -392,25 +389,23 @@ export class RagService implements OnModuleDestroy {
     }
   }
 
-  private chunkPages(pages: TextPage[], model: FeatureExtractionPipeline): Chunk[] {
-    const maxModelTokens = this.getMaxEmbeddingTokens(model);
-    const chunkSize = this.getIntegerConfig('CHUNK_SIZE_TOKENS', 100, 16, maxModelTokens);
+  private chunkPages(pages: TextPage[]): Chunk[] {
+    // Without a local tokenizer, use whitespace-delimited words as a lightweight
+    // approximation of tokens. The conservative default keeps each request small.
+    const chunkSize = this.getIntegerConfig('CHUNK_SIZE_TOKENS', 100, 16, 2000);
     const overlap = this.getIntegerConfig('CHUNK_OVERLAP_TOKENS', 20, 0, chunkSize - 1);
     const chunks: Chunk[] = [];
 
     for (const page of pages) {
-      const text = page.text.trim();
-      const tokens = model.tokenizer.encode(text, { add_special_tokens: false });
+      const words = page.text.trim().split(/\s+/).filter(Boolean);
       let start = 0;
-      while (start < tokens.length) {
-        const end = Math.min(start + chunkSize, tokens.length);
-        const content = model.tokenizer.decode(tokens.slice(start, end), {
-          skip_special_tokens: true,
-        }).trim();
+      while (start < words.length) {
+        const end = Math.min(start + chunkSize, words.length);
+        const content = words.slice(start, end).join(' ').trim();
         if (content) {
           chunks.push({ content, pageNumber: page.pageNumber, chunkIndex: chunks.length });
         }
-        if (end >= tokens.length) break;
+        if (end >= words.length) break;
         start = Math.max(start + 1, end - overlap);
       }
     }
@@ -418,94 +413,118 @@ export class RagService implements OnModuleDestroy {
   }
 
   private async createEmbeddings(input: string[]): Promise<number[][]> {
-    const dimensions = 384;
-    const batchSize = 64;
-    try {
-      const model = await this.getEmbeddingPipeline();
-      const maxTokens = this.getMaxEmbeddingTokens(model);
-      const embeddingInputs = input.map((text) => {
-        const tokens = model.tokenizer.encode(text.toLowerCase(), { add_special_tokens: false });
-        const parts: string[] = [];
-        for (let offset = 0; offset < tokens.length; offset += maxTokens) {
-          parts.push(
-            model.tokenizer.decode(tokens.slice(offset, offset + maxTokens), {
-              skip_special_tokens: true,
-            }),
-          );
-        }
-        return parts.length ? parts : [text.toLowerCase()];
-      });
+    const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+    if (!apiKey) {
+      throw new ServiceUnavailableException(
+        'OPENROUTER_API_KEY is required to generate document embeddings.',
+      );
+    }
 
-      const segments = embeddingInputs.flat();
-      const segmentEmbeddings: number[][] = [];
-      for (let offset = 0; offset < segments.length; offset += batchSize) {
-        const batch = segments.slice(offset, offset + batchSize);
-        const output = await model(batch, { pooling: 'mean', normalize: true });
-        if (output.dims.at(-1) !== dimensions || output.data.length !== batch.length * dimensions) {
-          throw new Error('Local embedding output did not match the 384-dimensional schema.');
-        }
-        for (let index = 0; index < batch.length; index += 1) {
-          const vector = Array.from(
-            output.data.slice(index * dimensions, (index + 1) * dimensions),
-            Number,
-          );
-          if (vector.some((value) => !Number.isFinite(value))) {
-            throw new Error('Local embedding output contains non-finite values.');
+    const model = process.env.OPENROUTER_EMBEDDING_MODEL ||
+      'nvidia/nemotron-3.5-embed-1b:free';
+    const dimensions = this.getIntegerConfig('OPENROUTER_EMBEDDING_DIMENSIONS', 2048, 1, 8192);
+    const batchSize = this.getIntegerConfig('EMBEDDING_BATCH_SIZE', 32, 1, 64);
+    const embeddings: number[][] = new Array(input.length);
+
+    try {
+      // OpenRouter accepts an array of inputs. Batching keeps PDF ingestion
+      // within the free endpoint's request limits instead of sending one call
+      // per chunk.
+      for (let offset = 0; offset < input.length; offset += batchSize) {
+        const batch = input.slice(offset, offset + batchSize).map((text) => text.toLowerCase());
+        await this.waitForEmbeddingRateLimit();
+        const response = await fetch('https://openrouter.ai/api/v1/embeddings', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'HTTP-Referer': process.env.OPENROUTER_HTTP_REFERER || 'http://localhost:3000',
+            'X-Title': process.env.OPENROUTER_APP_TITLE || 'Darklight Backend',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model,
+            input: batch,
+            encoding_format: 'float',
+          }),
+        });
+
+        if (!response.ok) {
+          const errorBody = (await response.text()).slice(0, 500);
+          if (response.status === 429) {
+            throw new Error(
+              'OpenRouter embedding rate limit reached. Wait before retrying; free models have daily and per-minute limits.',
+            );
           }
-          segmentEmbeddings.push(vector);
+          throw new Error(`OpenRouter embeddings returned HTTP ${response.status}: ${errorBody}`);
+        }
+
+        const payload = (await response.json()) as {
+          data?: Array<{ index?: number; embedding?: number[] }>;
+        };
+        if (!Array.isArray(payload.data) || payload.data.length !== batch.length) {
+          throw new Error('OpenRouter returned an incomplete embedding batch.');
+        }
+
+        for (let index = 0; index < payload.data.length; index += 1) {
+          const item = payload.data[index];
+          const resultIndex = Number.isInteger(item.index) ? item.index as number : index;
+          if (resultIndex < 0 || resultIndex >= batch.length || !Array.isArray(item.embedding)) {
+            throw new Error('OpenRouter returned an invalid embedding response.');
+          }
+          if (item.embedding.length !== dimensions) {
+            throw new Error(
+              `Embedding dimension mismatch: expected ${dimensions}, received ${item.embedding.length}. Check OPENROUTER_EMBEDDING_DIMENSIONS and the selected model.`,
+            );
+          }
+          if (item.embedding.some((value) => !Number.isFinite(value))) {
+            throw new Error('OpenRouter returned an embedding containing non-finite values.');
+          }
+          embeddings[offset + resultIndex] = item.embedding;
         }
       }
 
-      let segmentOffset = 0;
-      return embeddingInputs.map((parts) => {
-        const vectors = segmentEmbeddings.slice(segmentOffset, segmentOffset + parts.length);
-        segmentOffset += parts.length;
-        if (vectors.length === 1) return vectors[0];
-        const mean = Array.from({ length: dimensions }, (_, dimension) =>
-          vectors.reduce((sum, vector) => sum + vector[dimension], 0) / vectors.length,
-        );
-        const norm = Math.sqrt(mean.reduce((sum, value) => sum + value * value, 0));
-        return mean.map((value) => value / (norm || 1));
-      });
+      if (embeddings.some((embedding) => !embedding)) {
+        throw new Error('OpenRouter did not return every requested embedding.');
+      }
+      return embeddings;
     } catch (error) {
       if (error instanceof ServiceUnavailableException) throw error;
-      this.logger.error(`Local transformer embedding failed: ${this.describeError(error)}`);
+      this.logger.error(`OpenRouter embedding request failed: ${this.describeError(error)}`);
       throw new ServiceUnavailableException(
-        'Local document embeddings are unavailable. Check model access and ONNX Runtime setup.',
+        error instanceof Error && error.message.includes('rate limit')
+          ? 'The free embedding model is temporarily rate-limited. Please wait and try again.'
+          : 'Document embeddings are temporarily unavailable. Check the OpenRouter API key, model availability, and embedding configuration.',
       );
     }
   }
 
-  private async getEmbeddingPipeline(): Promise<FeatureExtractionPipeline> {
-    if (this.embeddingPipeline) return this.embeddingPipeline;
-    if (!this.embeddingPipelinePromise) {
-      transformersEnv.cacheDir = resolve(
-        process.env.TRANSFORMERS_CACHE_DIR || './storage/transformers',
-      );
-    }
-    this.embeddingPipelinePromise ??= pipeline(
-      'feature-extraction',
-      process.env.LOCAL_EMBEDDING_MODEL ||
-        'onnx-community/paraphrase-multilingual-MiniLM-L12-v2-ONNX',
-      { device: 'cpu' },
-    );
+  private async waitForEmbeddingRateLimit(): Promise<void> {
+    // Free OpenRouter endpoints are limited to 20 requests per minute.
+    // Serialize request starts and leave a small safety margin below that cap.
+    let release!: () => void;
+    const previous = this.embeddingRequestQueue;
+    this.embeddingRequestQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
     try {
-      this.embeddingPipeline = await this.embeddingPipelinePromise;
-      return this.embeddingPipeline;
-    } catch (error) {
-      this.embeddingPipelinePromise = undefined;
-      this.logger.error(`Could not load the local transformer embedding model: ${this.describeError(error)}`);
-      throw new ServiceUnavailableException(
-        'The local embedding model could not be loaded. Check network access for its first download.',
+      const minimumIntervalMs = this.getIntegerConfig(
+        'EMBEDDING_MIN_INTERVAL_MS',
+        3100,
+        0,
+        60000,
       );
+      const waitMs = Math.max(
+        0,
+        this.lastEmbeddingRequestAt + minimumIntervalMs - Date.now(),
+      );
+      if (waitMs > 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
+      }
+      this.lastEmbeddingRequestAt = Date.now();
+    } finally {
+      release();
     }
-  }
-
-  private getMaxEmbeddingTokens(model: FeatureExtractionPipeline): number {
-    const modelLimit = Number(model.tokenizer.model_max_length);
-    return Number.isFinite(modelLimit) && modelLimit > 2
-      ? Math.min(126, Math.floor(modelLimit) - 2)
-      : 126;
   }
 
   private describeError(error: unknown): string {

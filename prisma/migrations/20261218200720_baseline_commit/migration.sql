@@ -21,7 +21,7 @@ CREATE TABLE "DocumentChunk" (
     "content" TEXT NOT NULL,
     "chunkIndex" INTEGER NOT NULL,
     "pageNumber" INTEGER,
-    "embedding" vector(384),
+    "embedding" vector(2048),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "DocumentChunk_pkey" PRIMARY KEY ("id")
