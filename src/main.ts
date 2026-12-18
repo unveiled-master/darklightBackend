@@ -1,14 +1,17 @@
 import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
+import { ValidationPipe, RequestMethod } from '@nestjs/common';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { join } from 'node:path';
-import { RequestMethod } from '@nestjs/common';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.setGlobalPrefix('api', {
-    exclude: [{ path: 'admin', method: RequestMethod.ALL }, { path: 'admin/(.*)', method: RequestMethod.ALL }],
+    exclude: [
+      { path: 'admin', method: RequestMethod.ALL },
+      { path: 'admin/{*splat}', method: RequestMethod.ALL },
+    ],
   });
   app.setBaseViewsDir(join(__dirname, 'admin', 'views'));
   app.setViewEngine('hbs');
