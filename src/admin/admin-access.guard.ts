@@ -48,18 +48,12 @@ export class AdminAccessGuard implements CanActivate {
 
     const authorization = request.headers.authorization;
     if (!authorization?.startsWith('Basic ')) {
-      throw this.unauthorized();
+      throw this.unauthorized(request);
     }
 
-    let credentials: string;
-    try {
-      credentials = Buffer.from(authorization.slice(6), 'base64').toString('utf8');
-    } catch {
-      throw this.unauthorized();
-    }
-
+    const credentials = Buffer.from(authorization.slice(6), 'base64').toString('utf8');
     const separator = credentials.indexOf(':');
-    if (separator < 1) throw this.unauthorized();
+    if (separator < 1) throw this.unauthorized(request);
 
     const suppliedUsername = credentials.slice(0, separator);
     const suppliedPassword = credentials.slice(separator + 1);
@@ -67,7 +61,7 @@ export class AdminAccessGuard implements CanActivate {
       !this.safeEqual(suppliedUsername, username) ||
       !this.safeEqual(suppliedPassword, password)
     ) {
-      throw this.unauthorized();
+      throw this.unauthorized(request);
     }
 
     return true;
@@ -79,7 +73,8 @@ export class AdminAccessGuard implements CanActivate {
     return a.length === b.length && timingSafeEqual(a, b);
   }
 
-  private unauthorized(): UnauthorizedException {
+  private unauthorized(request: Request): UnauthorizedException {
+    request.res?.setHeader('WWW-Authenticate', 'Basic realm="Darklight Admin", charset="UTF-8"');
     return new UnauthorizedException('Admin credentials are required or invalid.');
   }
 }
