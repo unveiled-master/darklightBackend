@@ -27,7 +27,7 @@ model DocumentChunk {
   content    String
   chunkIndex Int
   pageNumber Int?
-  embedding  Unsupported("vector(384)")?
+  embedding  Unsupported("vector(2048)")?
   createdAt  DateTime @default(now())
   document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
   @@unique([documentId, chunkIndex])
