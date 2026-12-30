@@ -31,7 +31,6 @@ interface StoredChunk extends QueryResultRow {
   originalName: string;
   content: string;
   pageNumber: number | null;
-  similarity: number;
 }
 
 @Injectable()
@@ -231,24 +230,18 @@ export class RagService implements OnModuleDestroy {
   async query(dto: QueryRagDto) {
     const question = dto.query.trim();
     if (!question) throw new BadRequestException('Query cannot be empty.');
-    const topK = dto.topK ?? this.getIntegerConfig('RAG_TOP_K', 6, 1, 20);
-    const minSimilarity = this.getNumberConfig('RAG_MIN_SIMILARITY', 0.35, -1, 1);
     await this.assertDatabaseConfigured();
-    const [queryEmbedding] = await this.createEmbeddings([question]);
 
+    // Chat retrieval reads the original chunk text directly from PostgreSQL.
+    // It deliberately does not call the embedding provider or depend on pgvector.
     let matches: StoredChunk[];
     try {
       const result = await this.pool.query<StoredChunk>(
-        `SELECT c."id", c."documentId", d."originalName", c."content", c."pageNumber",
-                (1 - (c."embedding" <=> $1::vector))::float8 AS "similarity"
+        `SELECT c."id", c."documentId", d."originalName", c."content", c."pageNumber"
          FROM "DocumentChunk" c
          INNER JOIN "Document" d ON d."id" = c."documentId"
          WHERE d."status" = 'READY'
-           AND c."embedding" IS NOT NULL
-           AND 1 - (c."embedding" <=> $1::vector) >= $2
-         ORDER BY c."embedding" <=> $1::vector ASC
-         LIMIT $3`,
-        [this.toVectorLiteral(queryEmbedding), minSimilarity, topK],
+         ORDER BY d."createdAt" ASC, d."originalName" ASC, c."chunkIndex" ASC`,
       );
       matches = result.rows;
     } catch (error) {
@@ -257,7 +250,7 @@ export class RagService implements OnModuleDestroy {
 
     if (matches.length === 0) {
       return {
-        answer: 'I could not find relevant information in the uploaded documents.',
+        answer: 'There are no uploaded documents available in the knowledge base yet.',
         sources: [],
       };
     }
@@ -265,21 +258,20 @@ export class RagService implements OnModuleDestroy {
     const context = matches
       .map(
         (match, index) =>
-          `Source ${index + 1} (${match.originalName}, page ${match.pageNumber ?? 'unknown'}):\n${match.content}`,
+          `Source ${index + 1} (${match.originalName}, page ${match.pageNumber ?? 'unknown'}):\\n${match.content}`,
       )
-      .join('\n\n');
+      .join('\\n\\n');
     const sources = matches.map((match) => ({
       documentId: match.documentId,
       filename: match.originalName,
       chunkId: match.id,
       pageNumber: match.pageNumber,
-      similarity: Number(match.similarity),
       content: match.content,
     }));
 
     if (!process.env.OPENROUTER_API_KEY?.trim()) {
       this.logger.warn(
-        'OPENROUTER_API_KEY is not configured; returning retrieved chunks without generating an answer.',
+        'OPENROUTER_API_KEY is not configured; returning retrieved document passages without generating an answer.',
       );
       return { answer: context, sources };
     }
@@ -305,7 +297,7 @@ export class RagService implements OnModuleDestroy {
             },
             {
               role: 'user',
-              content: `Question:\n${question}\n\nDocument passages:\n${context}`,
+              content: `Question:\\n${question}\\n\\nDocument passages:\\n${context}`,
             },
           ],
         }),
