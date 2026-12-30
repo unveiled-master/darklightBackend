@@ -258,9 +258,9 @@ export class RagService implements OnModuleDestroy {
     const context = matches
       .map(
         (match, index) =>
-          `Source ${index + 1} (${match.originalName}, page ${match.pageNumber ?? 'unknown'}):\\n${match.content}`,
+          `Source ${index + 1} (${match.originalName}, page ${match.pageNumber ?? 'unknown'}):\n${match.content}`,
       )
-      .join('\\n\\n');
+      .join('\n\n');
     const sources = matches.map((match) => ({
       documentId: match.documentId,
       filename: match.originalName,
@@ -297,7 +297,7 @@ export class RagService implements OnModuleDestroy {
             },
             {
               role: 'user',
-              content: `Question:\\n${question}\\n\\nDocument passages:\\n${context}`,
+              content: `Question:\n${question}\n\nDocument passages:\n${context}`,
             },
           ],
         }),
